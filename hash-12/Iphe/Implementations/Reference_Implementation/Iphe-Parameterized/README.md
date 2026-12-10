@@ -1,7 +1,10 @@
 # Parameterized Iphe reference implementation
 
 This implementation supports 512-, 768-, and 1024-bit digests with configurable
-permutation loop bounds.
+permutation loop bounds. It uses the IV defined in §3.1 of the
+[updated specification](../../../../spec_updated.pdf). For a digest of
+`d` bits, it applies the full permutation to `d` zero bits followed by
+`2048 - d` one bits. Each digest length has its own IV.
 
 ## Build and run
 
@@ -25,7 +28,8 @@ empty messages and messages whose lengths are not multiples of eight bits.
 - `r` is the number of outer rounds. `i` is the number of inner steps in each
   round. Both accept values from 1 through 5. Each loop starts at index zero,
   so reduced settings retain the first rounds and the first steps in each
-  retained round. The selected bounds apply to every permutation call.
+  retained round. The selected bounds apply to message and padding blocks.
+  IV derivation always uses five outer rounds of five inner steps.
 - `msg_hex` contains two hexadecimal digits per byte. Use `''` for the empty
   message. The optional `msg_bits` selects a prefix of the supplied bits.
   Omitting it uses all supplied bytes.
@@ -58,12 +62,12 @@ Both Make targets cover all three digest lengths. The generator always uses
 and a million-iteration loop test, which can take several minutes. The generator
 defaults to 512-bit digests when no digest length is supplied.
 
-KAT generation writes the computed digests. To verify them against reference
-vectors, compare the generated files with the corresponding files under
-`hash-12/Test_Vectors/` when that directory is available. For example, on Linux:
+KAT generation writes the computed digests. Use reference vectors generated
+with the updated IV when verifying them. The original submission vectors use
+an all-zero initial state, so their digests differ. For example, on Linux:
 
 ```sh
-diff --strip-trailing-cr ../../../../Test_Vectors/KAT_2_12_Iphe-512.txt \
+diff --strip-trailing-cr /path/to/updated-vectors/KAT_2_12_Iphe-512.txt \
   output/KAT_2_12_Iphe-512.txt
 ```
 

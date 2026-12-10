@@ -157,6 +157,12 @@ int CryptHash(int digest_bit_length, const unsigned char *msg,
     rate_words = rate_bits / 64U;
     capacity_words = 32U - rate_words;
     out_words = (unsigned)digest_bit_length / 64U;
+
+    /* Updated spec §3.1: apply the full permutation to 0^d || 1^(2048-d). */
+    for (i = out_words; i < 32U; i++)
+        state[i] = UINT64_MAX;
+    CryptHash_AlgorithmInstance_permutation(state, 5, 5);
+
     full_blocks = msg_len_bits / rate_bits;
     remaining_bits = (unsigned)(msg_len_bits % rate_bits);
     padding_blocks = remaining_bits > rate_bits - 2U ? 2U : 1U;
