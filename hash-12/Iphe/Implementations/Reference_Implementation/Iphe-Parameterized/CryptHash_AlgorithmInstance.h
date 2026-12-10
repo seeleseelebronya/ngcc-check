@@ -20,8 +20,9 @@ extern "C" {
  * digest_bit_length / 8 bytes for digest. The message length is in bits.
  *
  * rounds and steps_per_round set the loop bounds for r and i respectively.
- * Each permutation starts both indices at zero. Both bounds must be in
- * [1, 5], with (5, 5) selecting standard Iphe.
+ * These bounds apply when absorbing message and padding blocks. Both
+ * indices start at zero, and both bounds must be in [1, 5].
+ * IV derivation always uses (5, 5), regardless of the supplied bounds.
  *
  * Returns 0 on success or -1 for invalid arguments.
  */
