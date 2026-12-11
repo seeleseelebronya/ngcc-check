@@ -1,131 +1,71 @@
-# NGCC Round 1 reproduction harness
+# NGCC hash research
 
-Build tooling and runnable reproducers for the findings published at
-<https://ngcc.dev>. Where a candidate's **reference implementation** is
-included, it is compiled from the submitter's own sources into one shared
-library per parameter set, driven through the official ICCS API as the
-official `KAT_*.c` generators do. Runtime findings are checked by the
-candidate-local reproducers or `tools/ngcc_attack`; other findings use static
-checks or documented source review.
+This fork of [ngcc-dev/ngcc-harness](https://github.com/ngcc-dev/ngcc-harness)
+supports experiments on four NGCC hash candidates: **Cuishen**, **Iphe**,
+**MegaScon**, and **XRH-1**. The parameterized reference implementations let
+researchers vary round counts at runtime and compare the resulting digests
+with full-round outputs for the same message. The project also aims to check
+reference behavior against the corresponding version of each specification.
 
-The required candidate reference sources and FEILIAN RTL witness sources are
-included in this repository. No candidate Makefile, CMake script, other
-submitted script or prebuilt binary is run. Each `<id>/Makefile` lists the
-sources explicitly and compiles them with fixed flags (see `api/README.md`,
-"Rules that every candidate Makefile follows").
+## Project structure
 
-Software source and include files from all 119 submission packages, including
-optimized/AVX2 and ARM variants, are retained under their original paths for a
-separate [performance evaluation](performance/README.md): per-candidate
-`<id>/perf_<system>.md` reports measured on fixed-frequency hosts, with the raw
-evidence in `performance/data/<system>/`, kept separate from the security findings.
-The November supplement measures ML-KEM, ML-DSA and XOF output speed on
-both benchmark machines. [Arm results](performance/supplement/summary_arm_1.md) ·
-[x86 results](performance/supplement/summary_x86_1.md)
+The table lists the research code added by this fork. The candidate IDs match
+the upstream submission directories.
 
-This repository is not affiliated with NICCS. `SOURCE_ARCHIVES.md` records the
-official submission archives from which the included source files were taken.
+| Candidate | Research directory | Supported parameters |
+| --- | --- | --- |
+| `hash-06` Cuishen | [Cuishen-Parameterized](hash-06/Cuishen/Implementations/Reference_Implementation/Cuishen-Parameterized/README.md) | 512-, 768-, and 1024-bit digests; Octarx round count |
+| `hash-12` Iphe | [Iphe-Parameterized](hash-12/Iphe/Implementations/Reference_Implementation/Iphe-Parameterized/README.md) | 512-, 768-, and 1024-bit digests; outer rounds and inner steps for absorption |
+| `hash-18` MegaScon | [MEGASCON-Parameterized](hash-18/Megascon/Implementations/Reference_Implementation/MEGASCON-Parameterized/README.md) | 384-, 512-, 768-, and 1024-bit digests; permutation round count; two XOF variants through the C API |
+| `hash-28` XRH-1 | [XRH-1-Parameterized](hash-28/XRH-1/Implementations/Reference_Implementation/XRH-1-Parameterized/README.md) | 512-, 768-, and 1024-bit digests; separate round counts for `g`, `h`, and squeezing |
 
-## Quick start
+[tools/parameterized_hash/](tools/parameterized_hash/) contains the shared
+build rules, digest CLI, self-test, and KAT driver for Cuishen, MegaScon,
+and XRH-1. Iphe has its own tools in its parameterized directory.
 
-```sh
-make -C api harness                  # bin/ngcc_kat, the KAT harness
-make tools                           # generic runtime witness programs
-make -C kem-01 && make -C sign-07    # <id>/lib/lib<instance>.so
-make -C kem-01 test                  # reproduce the submitted KATs (kat.sha256)
-tools/reproduce.sh                   # run every reproducer and its controls
-tools/reproduce.sh kem-01            # or one candidate
-tools/reproduce.sh kem-13            # DKEM's three runtime findings, all parameter sets
-make design-audit                    # static specification/parameter findings
-make check-vulnerabilities           # validate all stable vulnerability IDs
-make check-reference-data            # validate all specs and parameter records
-make check-publishable-files          # exclude ZIPs, full vectors, IP paperwork
-```
+## Run an experiment
 
-`make -j8 all test` builds and KAT-tests every included candidate. Run
-`make reproduce` after the libraries have been built. Base requirements are
-gcc, GNU make, Python 3, CMake, and `pdftotext`; some candidate Makefiles also
-need GMP or OpenSSL development libraries. The complete reproduction suite
-additionally needs clang for the kem-06 ASan check, NumPy and SciPy for the
-Python witnesses, and SageMath for kex-08-1, sign-15-4, and kem-09-2.
-The FEILIAN `hash-10-2` RTL witness needs Verilator and a C++ compiler. The
-sign-15-4 optimized build needs an AVX2-capable CPU. Several witnesses fetch
-separately published, commit-pinned artifacts over the network: sign-10-2,
-sign-16-2, sign-18-5, sign-25-3, kem-06-1's ciphertext extension, kem-30-1,
-kem-35-1, kex-06-2, sign-21-1, sign-22-4, and sign-28-1/-2. The kem-09-2 and kem-18-2 estimates need the pinned
-lattice-estimator checkout documented in their reports. The sign-18-5 witness
-loads only the Origami library built by this harness and needs Python SM3
-support.
-
-Network-dependent witnesses report `SKIP` when their pinned artifact cannot be
-retrieved. The roughly ten-minute `sign-28-2` padding sweep is omitted from an
-unfiltered run; use `tools/reproduce.sh sign-28` or set `NGCC_SLOW=1` to include
-it.
-
-If the default Python lacks NumPy or Sage, point the witnesses to an
-appropriate environment, for example:
+From any parameterized directory, use Make and a C99 compiler to build the
+tools and run the full-round smoke tests.
 
 ```sh
-AMOEBA_PYTHON=/path/to/sage/bin/python \
-NIIKE_PYTHON=/path/to/sage/bin/python \
-NGCC_SAGE_PYTHON=/path/to/sage/bin/python \
-  tools/reproduce.sh
+make
+make test
 ```
 
-The QUBE reference tree has a documented mismatch against its submitted
-top-level KAT files: `make -C kem-33 test` is expected to report four
-`MISMATCH` results and one `NOKAT`. See `kem-33/README.md`; this does not
-affect the separate `kem-33-1` witness.
+Run the digest tool from the directory for the corresponding algorithm.
+These examples all use the message `616263` (ASCII `abc`).
 
-## Layout
-
-```
-api/            KAT harness (bin/ngcc_kat), link shim, generic make rules; api/README.md
-tools/          ngcc_attack.c reproducer, reproduce.sh runner; tools/README.md
-performance/    benchmark campaign, reports, published evidence, source importer
-security/       vulnerability inventory, focused validators and crash-safe witnesses
-data/           machine-readable parameters, candidate metadata and spec provenance
-<id>/           specification and extracted pseudocode/parameters for every candidate;
-                constant_time.md source review for every candidate;
-                fixing_cost.md estimate of what repairing its Critical findings
-                costs in size and speed, with fixing_cost_*.py helpers where a
-                figure needs a script (rules in security/FIXING_COST_ANALYSIS.md,
-                helpers listed in security/FIXING_COST_HELPERS.md);
-                included reference sources and a Makefile where needed by this harness,
-                kat.sha256 manifest, and patches/ where shipped source cannot
-                compile as-is; kex-02, kex-05, sign-03 and kem-29 also have
-                candidate-local reproducer source
-downloads.csv   candidate list with archive URLs from niccs.org.cn
-download.sh     optional: fetch original archives into orig/<id>/orig.zip
-extract.sh      optional: unpack an original archive for provenance checks
-SOURCE_ARCHIVES.md  archive sizes and SHA-256 digests for included candidates
+```sh
+./hash_digest 512 12 616263        # Cuishen
+./iphe_digest 512 1 3 616263       # Iphe
+./hash_digest 768 8 616263         # MegaScon
+./hash_digest 1024 4 5 10 616263   # XRH-1
 ```
 
-Candidate ids (`sign-NN`, `kem-NN`, `kex-NN`, `hash-NN`) follow the numbering
-of the official Round 1 lists. Every candidate has its submitted specification
-and a human-readable extraction of its algorithms and parameter tables. Every
-submitted implementation instance is also represented in `data/parameters.csv`.
-Software source and include files from every submission are retained, but a
-directory without a Makefile is not yet a build target. To inspect original
-non-source package material, use `IDS=<id> ./download.sh`; verify the ZIP
-against `SOURCE_ARCHIVES.md` before opening it. Full extraction with
-`./extract.sh <id>` is optional and may create ignored local vectors and
-documents.
+Each command prints the requested digest and the full-round digest. An
+optional final argument gives the message length in bits. For example,
+`./iphe_digest 512 1 3 B680 9` hashes the first nine bits of `B680`.
+See each implementation's README for the exact round semantics and C API.
 
-Submitted test-vector files are not included: the compact `kat.sha256`
-manifests let `make test` compare freshly generated vectors to every required
-reference digest without retaining multi-gigabyte text files.
-Original ZIPs and other bulky package material may be kept locally for
-provenance checks, but are ignored by Git. Run `make check-publishable-files`
-before adding files; it checks both tracked files and files Git would normally
-add, while allowing candidate specifications and the performance guides.
+## Full-round checks and specification versions
 
-Every published issue is identified in `security/vulnerabilities.csv` by its
-stable `xxx-yy-z` ID. The verification field distinguishes runtime witnesses,
-static checks, findings covered by both, and review findings for which no cheap
-automated witness is claimed. The public report prose is maintained at
-<https://ngcc.dev/reports/>; this harness does not carry partial report copies.
+Run `make kat-short` in a parameterized directory to generate the
+`2^12` and `2^23` known-answer test (KAT) suites for its fixed-length variants.
+The files are written to `output/`. Run `make kat` to also generate the
+1 GiB message and million-iteration loop suites. To verify the results,
+compare the generated files with vectors for the same specification revision.
 
-`api/drng.c`, `api/auxfunc.c` and the `api/API_PKC`, `api/API_CryptHash`
-trees are the official NICCS API package files, unmodified; the harness links
-the official DRNG into any instance directory that ships without its own copy.
+The parameterized Iphe implementation follows the revised initialization rule
+in §3.1 of the updated specification. Its digest-specific IV is derived using
+all 25 small rounds, including in reduced-round experiments.
+The original submission vectors use an all-zero initial state and produce
+different digests.
+
+Cuishen, MegaScon, and XRH-1 short full-round KAT outputs were checked against
+the upstream `kat.sha256` manifests. Those checks establish agreement with
+the submitted vectors for the tested suites. Specification-to-code
+equivalence across inputs is a separate research goal.
+
+For the original harness, submission archives, and upstream reproduction
+workflows, see the [upstream README](https://github.com/ngcc-dev/ngcc-harness#readme).
