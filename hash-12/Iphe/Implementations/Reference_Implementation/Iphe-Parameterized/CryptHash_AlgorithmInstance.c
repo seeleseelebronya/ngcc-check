@@ -4,6 +4,15 @@ The software is provided by the Institute of Commercial Cryptography Standards
 Cryptographic Algorithms Program (NGCC).
 */
 
+/**
+ * @file
+ * @brief Parameterized Iphe with the digest-dependent IV from section 3.1.
+ *
+ * @note All functions borrow their buffers for the duration of the call.
+ *       They retain no pointers, transfer no ownership and perform no heap
+ *       allocation or deallocation. Temporary arrays have automatic storage
+ *       duration. Only outputs and in-place state are modified.
+ */
 #include "CryptHash_AlgorithmInstance.h"
 #include <stdint.h>
 
@@ -38,17 +47,39 @@ static const word_t C[26] = {
     UINT64_C(0xd71577c1bd314b27)
 };
 
+/**
+ * @brief Rotate one word during the permutation's word mixing step.
+ * @param[in] x Word to rotate.
+ * @param[in] n Left rotation in bits, from 1 to 63.
+ * @return The rotated 64-bit word.
+ */
 static word_t rotl64(word_t x, unsigned n)
 {
     return (x << n) | (x >> (64U - n));
 }
 
+/**
+ * @brief Reduce a group of words to the mixing value for one Iphe step.
+ * @param[in] x First of k consecutive words, read only.
+ * @param[in] k Group size in words, a power of two from 1 to 32.
+ * @return The sole word for k = 1, otherwise the combined half-group values.
+ * @note Groups of 4 or 16 words combine by XOR. Other nontrivial groups
+ *       combine by addition modulo 2^64. Both calls borrow slices of x.
+ */
 static word_t S(const word_t *x, int k)
 {
     k /= 2;
     return k ? ((k & 10) ? S(x, k) ^ S(x + k, k) : S(x, k) + S(x + k, k)) : *x;
 }
 
+/**
+ * @brief Apply the first steps of each requested Iphe round in place.
+ * @param[in,out] x The 32-word state, overwritten after each step.
+ * @param[in] rounds Number of outer rounds starting at index 0, from 1 to 5.
+ * @param[in] steps_per_round Steps per round starting at index 0, from 1 to 5.
+ * @note IV derivation uses (5, 5). Absorption uses the caller's settings.
+ *       A local 32-word array holds intermediate values for the shuffle.
+ */
 static void CryptHash_AlgorithmInstance_permutation(word_t x[32],
                                                      unsigned rounds,
                                                      unsigned steps_per_round)
@@ -88,11 +119,22 @@ static void CryptHash_AlgorithmInstance_permutation(word_t x[32],
     }
 }
 
+/**
+ * @brief Read one bit for the final, possibly partial message word.
+ * @param[in] msg Read-only message containing the requested bit.
+ * @param[in] pos Absolute bit offset, with zero at the high bit of msg[0].
+ * @return The selected bit as 0 or 1.
+ */
 static int get_message_bit(const unsigned char *msg, unsigned long long pos)
 {
     return (msg[pos / 8U] >> (7U - (unsigned)(pos % 8U))) & 1U;
 }
 
+/**
+ * @brief Reverse the order of bits within one input byte.
+ * @param[in] x Byte in message order.
+ * @return The byte with bit i moved to bit 7 - i.
+ */
 static unsigned char reverse8(unsigned char x)
 {
     x = (unsigned char)(((x & 0xf0U) >> 4) | ((x & 0x0fU) << 4));
@@ -100,6 +142,13 @@ static unsigned char reverse8(unsigned char x)
     return (unsigned char)(((x & 0xaaU) >> 1) | ((x & 0x55U) << 1));
 }
 
+/**
+ * @brief Pack a complete 64-bit message word for absorption.
+ * @param[in] msg Message containing eight bytes starting at base / 8.
+ * @param[in] base Byte-aligned bit offset from the start of the message.
+ * @return A word with the first message bit in bit 0 and the last in bit 63.
+ * @note Each input byte is bit-reversed before little-endian packing.
+ */
 static word_t load_message_word(const unsigned char *msg, unsigned long long base)
 {
     word_t w = 0;
@@ -110,6 +159,17 @@ static word_t load_message_word(const unsigned char *msg, unsigned long long bas
     return w;
 }
 
+/**
+ * @brief Assemble one word of the padded tail on demand.
+ * @param[in] msg Original message, read only when a message bit is needed.
+ * @param[in] final_base Absolute bit offset of the first unabsorbed bit.
+ * @param[in] remaining_bits Message bits in the tail before padding.
+ * @param[in] final_bits Total padded tail length in bits, one or two rate blocks.
+ * @param[in] local_base Word offset in bits relative to final_base, including
+ *                       any preceding padding block.
+ * @return The selected 64 bits of the tail with 10*1 padding, first bit in bit 0.
+ * @note Padding is synthesized without modifying or extending the input.
+ */
 static word_t load_final_word(const unsigned char *msg,
                               unsigned long long final_base,
                               unsigned long long remaining_bits,
@@ -128,6 +188,12 @@ static word_t load_final_word(const unsigned char *msg,
     return w;
 }
 
+/**
+ * @brief Serialize one digest word in little-endian order.
+ * @param[out] out Eight writable bytes at the current digest position.
+ * @param[in] x Word to serialize, least significant byte first.
+ * @note Output bytes keep their bit order. Only input packing uses reverse8().
+ */
 static void store64_le(unsigned char *out, word_t x)
 {
     unsigned i;
@@ -136,6 +202,27 @@ static void store64_le(unsigned char *out, word_t x)
         out[i] = (unsigned char)(x >> (8U * i));
 }
 
+/**
+ * @brief Derive the Iphe IV, absorb the padded message and emit capacity words.
+ *
+ * @code{.c}
+ * const unsigned char msg[] = {0x61, 0x62, 0x63};
+ * unsigned char digest[64];
+ * int rc = CryptHash(512, msg, 24, digest, 5, 5);
+ * @endcode
+ *
+ * @param[in] digest_bit_length Digest size in bits, 512, 768 or 1024.
+ * @param[in] msg At least ceil(msg_len_bits / 8) readable bytes, or NULL for zero bits.
+ * @param[in] msg_len_bits Number of leading bits to hash, MSB first in each byte.
+ * @param[out] digest Caller storage for digest_bit_length / 8 raw bytes.
+ * @param[in] rounds Outer rounds per absorbed block, 1 to 5.
+ * @param[in] steps_per_round Inner steps per round, 1 to 5.
+ * @retval 0 Digest written.
+ * @retval -1 Invalid size, round settings or null pointer for a required
+ *            buffer. The output is unchanged.
+ * @note The IV uses the full (5, 5) permutation for every setting.
+ *       The local state and feed-forward copy expire on return.
+ */
 int CryptHash(int digest_bit_length, const unsigned char *msg,
               unsigned long long msg_len_bits, unsigned char *digest,
               unsigned rounds, unsigned steps_per_round)

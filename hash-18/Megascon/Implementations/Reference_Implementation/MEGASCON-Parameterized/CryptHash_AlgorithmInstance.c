@@ -9,6 +9,15 @@ the use of the software or the results thereof, if the software is used for any
 other purposes.
 */
 
+/**
+ * @file
+ * @brief MEGASCON fixed-length hashing and extendable output.
+ *
+ * @note All functions borrow their buffers for the duration of the call.
+ *       They retain no pointers, transfer no ownership and perform no heap
+ *       allocation or deallocation. Temporary arrays have automatic storage
+ *       duration. Only outputs and in-place state are modified.
+ */
 #include "CryptHash_AlgorithmInstance.h"
 #include <string.h>
 #include <stdint.h>
@@ -24,12 +33,23 @@ static const unsigned B[8] = { 3,  5, 15,  9, 46,  6, 19, 47 };
 static const unsigned C[8] = {14, 23, 17, 12, 13, 50, 56, 61 };
 static const unsigned D[8] = {36, 60, 24, 40, 37, 25, 57, 28 };
 
+/**
+ * @brief Rotate a row word to the left.
+ * @param[in] x Word to rotate.
+ * @param[in] r Rotation in bits, reduced modulo 64.
+ * @return The rotated word, or x for a multiple of 64.
+ */
 static inline uint64_t rotl64(uint64_t x, unsigned r)
 {
     r &= 63;
     return r ? ((x << r) | (x >> (64 - r))) : x;
 }
 
+/**
+ * @brief Derive the constant used at the end of one permutation round.
+ * @param[in] round Zero-based round index.
+ * @return The 64-bit constant to XOR into the first word.
+ */
 static inline uint64_t round_constant(unsigned round)
 {
     uint64_t x = 0x9e3779b97f4a7c15ULL ^ (uint64_t)round;
@@ -41,6 +61,11 @@ static inline uint64_t round_constant(unsigned round)
     return x;
 }
 
+/**
+ * @brief Apply the nonlinear layer independently to each column.
+ * @param[in,out] s Eight rows of four words, updated in place.
+ * @note A local snapshot supplies the original words for all eight outputs.
+ */
 static void chichi_scalar(State2048 *s)
 {
     uint64_t x[8][4];
@@ -58,6 +83,11 @@ static void chichi_scalar(State2048 *s)
     }
 }
 
+/**
+ * @brief Reorder the eight rows while preserving the four column positions.
+ * @param[in,out] s State whose old row i moves to row BIT_PERM[i].
+ * @note The destination rows are assembled locally before copying back.
+ */
 static void bitperm_scalar(State2048 *s)
 {
     uint64_t t[8][4];
@@ -76,6 +106,14 @@ static void bitperm_scalar(State2048 *s)
     }
 }
 
+/**
+ * @brief Mix one row by XORing each word with four rotated words.
+ * @param[in,out] x Four words in cyclic order, updated from a local copy.
+ * @param[in] a Left rotation in bits for the next word.
+ * @param[in] b Left rotation in bits for the word two positions ahead.
+ * @param[in] c Left rotation in bits for the preceding word.
+ * @param[in] d Left rotation in bits for the current word.
+ */
 static void row_mix_one_scalar(uint64_t x[4], unsigned a, unsigned b,
                                unsigned c, unsigned d)
 {
@@ -91,6 +129,11 @@ static void row_mix_one_scalar(uint64_t x[4], unsigned a, unsigned b,
            rotl64(t[2], c) ^ rotl64(t[3], d);
 }
 
+/**
+ * @brief Apply the diffusion layer to all eight rows.
+ * @param[in,out] s State to mix in place using the A, B, C and D entries
+ *                   for each row.
+ */
 static void row_mix_scalar(State2048 *s)
 {
     for (int i = 0; i < 8; i++) {
@@ -98,11 +141,23 @@ static void row_mix_scalar(State2048 *s)
     }
 }
 
+/**
+ * @brief Inject the round constant into the first state word.
+ * @param[in,out] s State whose word w[0][0] is updated by XOR.
+ * @param[in] round Zero-based round index passed to round_constant().
+ */
 static void add_constant_scalar(State2048 *s, unsigned round)
 {
     s->w[0][0] ^= round_constant(round);
 }
 
+/**
+ * @brief Run the scalar permutation on the word representation.
+ * @param[in,out] s The 2048-bit state, updated after each layer.
+ * @param[in] rounds Number of rounds to execute starting at round zero.
+ * @note Each round applies ChiChi, row permutation, row mixing and constant
+ *       injection in that order.
+ */
 static void permute2048_scalar(State2048 *s, unsigned rounds)
 {
     for (unsigned r = 0; r < rounds; r++) {
@@ -112,6 +167,13 @@ static void permute2048_scalar(State2048 *s, unsigned rounds)
         add_constant_scalar(s, r);
     }
 }
+
+/**
+ * @brief Apply the word permutation to a byte-oriented state.
+ * @param[in,out] state Writable 256-byte state, replaced with the result.
+ * @param[in] rounds Number of rounds selected for the instance.
+ * @note A local State2048 holds the native word representation during mixing.
+ */
 static void permutation(unsigned char *state, unsigned rounds)
 {
     State2048 s;
@@ -120,6 +182,15 @@ static void permutation(unsigned char *state, unsigned rounds)
     memcpy(state, s.w, sizeof(s.w));
 }
 
+/**
+ * @brief Finish one absorption block after the input has been XORed in.
+ * @param[in,out] state Writable 256-byte state.
+ * @param[in] rate Size of the rate portion in bytes.
+ * @param[in] rounds Permutation round count for the selected instance.
+ * @param[in] feed_forward Nonzero for the 768- and 1024-bit fixed digests.
+ * @note With feed-forward enabled, save the capacity bytes locally and XOR
+ *       them back into the same positions after permutation.
+ */
 static void absorb_permute(unsigned char state[256], unsigned rate,
                            unsigned rounds, int feed_forward)
 {
@@ -135,7 +206,18 @@ static void absorb_permute(unsigned char state[256], unsigned rate,
         state[j] ^= saved[j];
 }
 
-/* Absorb complete blocks directly, then construct the one padding block. */
+/**
+ * @brief Absorb all complete blocks, then one padded block.
+ * @param[in,out] state Initialized 256-byte state, ready for output on return.
+ * @param[in] rate Input block size in bytes.
+ * @param[in] msg Read-only message, possibly NULL when bits is zero.
+ * @param[in] bits Number of message bits, MSB first in each byte.
+ * @param[in] rounds Permutation rounds per block.
+ * @param[in] feed_forward Nonzero to enable capacity feed-forward and the
+ *                         final marker in the first capacity byte.
+ * @note Padding is applied directly to the state. Advancing msg changes
+ *       only the local copy of the input pointer.
+ */
 static void absorb(unsigned char state[256], unsigned rate, const unsigned char *msg,
                    unsigned long long bits, unsigned rounds, int feed_forward)
 {
@@ -160,6 +242,27 @@ static void absorb(unsigned char state[256], unsigned rate, const unsigned char 
     absorb_permute(state, rate, rounds, feed_forward);
 }
 
+/**
+ * @brief Absorb one message and extract a fixed-length MEGASCON digest.
+ *
+ * @code{.c}
+ * const unsigned char msg[] = {0x61, 0x62, 0x63};
+ * unsigned char digest[64];
+ * int rc = CryptHash(512, msg, 24, digest, 15);
+ * @endcode
+ *
+ * @param[in] digest_bits Digest size in bits, 384, 512, 768 or 1024.
+ * @param[in] msg At least ceil(msg_bits / 8) readable bytes, or NULL for zero bits.
+ * @param[in] msg_bits Number of leading bits to hash, MSB first in each byte.
+ * @param[out] digest Caller storage for digest_bits / 8 raw bytes.
+ * @param[in] rounds From 1 to 15 for 384/512 bits or 1 to 16 for 768/1024.
+ *                   The upper bound gives full rounds.
+ * @retval 0 Digest written.
+ * @retval -1 Invalid size, round settings or null pointer for a required
+ *            buffer. The output is unchanged.
+ * @note The 384/512 variants copy the beginning of the local state.
+ *       The 768/1024 variants use feed-forward and copy its final bytes.
+ */
 int CryptHash(int digest_bits, const unsigned char *msg,
               unsigned long long msg_bits, unsigned char *digest, unsigned rounds)
 {
@@ -181,6 +284,27 @@ int CryptHash(int digest_bits, const unsigned char *msg,
     return 0;
 }
 
+/**
+ * @brief Absorb one message and squeeze the requested number of output bits.
+ *
+ * @code{.c}
+ * const unsigned char msg[] = {0x61, 0x62, 0x63};
+ * unsigned char output[2];
+ * int rc = MegaSconXOF(384, 13, msg, 24, output, 15);
+ * @endcode
+ *
+ * @param[in] instance_bits Selects the 384- or 512-bit XOF instance.
+ * @param[in] output_bits Positive number of bits to squeeze.
+ * @param[in] msg At least ceil(msg_bits / 8) readable bytes, or NULL for zero bits.
+ * @param[in] msg_bits Number of leading bits to absorb, MSB first per byte.
+ * @param[out] output Caller storage for ceil(output_bits / 8) bytes.
+ * @param[in] rounds Rounds for absorption and squeezing, 1 to 15 (full count 15).
+ * @retval 0 Output written with unused low bits in the last byte cleared.
+ * @retval -1 Invalid instance, length, round count or required pointer.
+ *            The output is unchanged.
+ * @note Only the local output pointer advances between blocks. The caller
+ *       keeps the original buffer and owns it throughout the call.
+ */
 int MegaSconXOF(int instance_bits, int output_bits, const unsigned char *msg,
                 unsigned long long msg_bits, unsigned char *output, unsigned rounds)
 {
