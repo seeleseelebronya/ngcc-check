@@ -9,6 +9,15 @@ the use of the software or the results thereof, if the software is used for any
 other purposes.
 */
 
+/**
+ * @file
+ * @brief XRH-1 with independent G, H and squeezing round counts.
+ *
+ * @note All functions borrow their buffers for the duration of the call.
+ *       They retain no pointers, transfer no ownership and perform no heap
+ *       allocation or deallocation. Temporary arrays have automatic storage
+ *       duration. Only outputs and in-place state are modified.
+ */
 #include "CryptHash_AlgorithmInstance.h"
 #include <stdint.h>
 
@@ -32,6 +41,13 @@ static const uint64_t ROUND_CONSTANTS[24] = {
 };
 
 
+/**
+ * @brief Evaluate 64 parallel five-bit substitutions on five bit planes.
+ * @param[in] x0,x1,x2,x3,x4 Input planes passed by value.
+ * @param[out] y0,y1,y2,y3,y4 Five distinct writable output words.
+ * @note APPLY_SBOX20() reuses the input variables for output because all
+ *       five inputs are copied before the first output write.
+ */
 static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
     uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3, uint64_t x4,
     uint64_t* y0, uint64_t* y1, uint64_t* y2, uint64_t* y3, uint64_t* y4)
@@ -50,6 +66,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
     *y4 = ((x3 ^ t5) ^ (x2 & t4));
 }
 
+/**
+ * @brief Transform five bit planes as part of the MDS layer.
+ * @param[in,out] t0,t1,t2,t3,t4 Five distinct writable words.
+ * @note The new tuple is (t4, t0, t1 XOR t4, t2, t3) in terms of the old values.
+ */
 #define MUL(t0, t1, t2, t3, t4) do { \
         uint64_t mul_tmp = (t4); \
         (t4) = (t3); \
@@ -59,6 +80,12 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         (t0) = mul_tmp; \
     } while (0)
 
+/**
+ * @brief Mix four groups of five words in place using XOR and MUL().
+ * @note MDS and the SR macros take the same 20 distinct writable words,
+ *       x0 through x19, in state order. Pass plain variables because the
+ *       macros may evaluate an argument more than once. They return no value.
+ */
 #define MDS(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x0  ^= x5;  x1  ^= x6;  x2  ^= x7;  x3  ^= x8;  x4  ^= x9;   \
         x10 ^= x15; x11 ^= x16; x12 ^= x17; x13 ^= x18; x14 ^= x19;  \
@@ -71,6 +98,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x5  ^= x10; x6  ^= x11; x7  ^= x12; x8  ^= x13; x9  ^= x14;  \
     } while (0)
 
+/**
+ * @brief Rotate each 4-bit field left within its state word.
+ * @note The four groups of five words shift by 0, 1, 2 and 3 bits,
+ *       respectively. The first group stays unchanged.
+ */
 #define SR_X(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x5 = ((x5&0x7777777777777777ULL) << 1) | ((x5&0x8888888888888888ULL) >> 3); \
         x6 = ((x6&0x7777777777777777ULL) << 1) | ((x6&0x8888888888888888ULL) >> 3); \
@@ -89,6 +121,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x19 = ((x19&0x1111111111111111ULL) << 3) | ((x19&0xeeeeeeeeeeeeeeeeULL) >> 1); \
     } while (0)
 
+/**
+ * @brief Rotate each 4-bit field right within its state word.
+ * @note The four groups of five words shift by 0, 1, 2 and 3 bits,
+ *       respectively. The first group stays unchanged.
+ */
 #define SR_X_INV(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x5  = ((x5 &0x1111111111111111ULL) << 3) | ((x5 &0xeeeeeeeeeeeeeeeeULL) >> 1); \
         x6  = ((x6 &0x1111111111111111ULL) << 3) | ((x6 &0xeeeeeeeeeeeeeeeeULL) >> 1); \
@@ -107,6 +144,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x19 = ((x19&0x7777777777777777ULL) << 1) | ((x19&0x8888888888888888ULL) >> 3); \
     } while (0)
 
+/**
+ * @brief Rotate each 16-bit field left within its state word.
+ * @note The four groups of five words shift by 0, 4, 8 and 12 bits,
+ *       respectively. The first group stays unchanged.
+ */
 #define SR_Y(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x5  = ((x5 &0x0fff0fff0fff0fffULL) << 4)  | ((x5 &0xf000f000f000f000ULL) >> 12); \
         x6  = ((x6 &0x0fff0fff0fff0fffULL) << 4)  | ((x6 &0xf000f000f000f000ULL) >> 12); \
@@ -125,6 +167,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x19 = ((x19&0x000f000f000f000fULL) << 12) | ((x19&0xfff0fff0fff0fff0ULL) >> 4); \
     } while (0)
 
+/**
+ * @brief Rotate each 16-bit field right within its state word.
+ * @note The four groups of five words shift by 0, 4, 8 and 12 bits,
+ *       respectively. The first group stays unchanged.
+ */
 #define SR_Y_INV(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x5  = ((x5 &0x000f000f000f000fULL) << 12) | ((x5 &0xfff0fff0fff0fff0ULL) >> 4); \
         x6  = ((x6 &0x000f000f000f000fULL) << 12) | ((x6 &0xfff0fff0fff0fff0ULL) >> 4); \
@@ -143,6 +190,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x19 = ((x19&0x0fff0fff0fff0fffULL) << 4)  | ((x19&0xf000f000f000f000ULL) >> 12); \
     } while (0)
 
+/**
+ * @brief Rotate each 64-bit field left within its state word.
+ * @note The four groups of five words shift by 0, 16, 32 and 48 bits,
+ *       respectively. The first group stays unchanged.
+ */
 #define SR_Z(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x5  = (x5  << 16) | (x5  >> 48); \
         x6  = (x6  << 16) | (x6  >> 48); \
@@ -161,6 +213,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x19 = (x19 << 48) | (x19 >> 16); \
     } while (0)
 
+/**
+ * @brief Rotate each 64-bit field right within its state word.
+ * @note The four groups of five words shift by 0, 16, 32 and 48 bits,
+ *       respectively. The first group stays unchanged.
+ */
 #define SR_Z_INV(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19) do { \
         x5  = (x5  << 48) | (x5  >> 16); \
         x6  = (x6  << 48) | (x6  >> 16); \
@@ -179,7 +236,11 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
         x19 = (x19 << 16) | (x19 >> 48); \
     } while (0)
 
-/* Apply S-box to the 20-word state in-place (four parallel 5-word S-boxes) */
+/**
+ * @brief Substitute each group of five words in the current round.
+ * @note This statement macro reads and overwrites the local variables
+ *       x0 through x19 in XRH1280(). It takes no arguments and returns no value.
+ */
 #define APPLY_SBOX20() do { \
     sbox_hw25_bitslice64_withtemp(x0, x1, x2, x3, x4,  &x0,  &x1,  &x2,  &x3,  &x4); \
     sbox_hw25_bitslice64_withtemp(x5, x6, x7, x8, x9,  &x5,  &x6,  &x7,  &x8,  &x9); \
@@ -187,6 +248,14 @@ static FORCE_INLINE void sbox_hw25_bitslice64_withtemp(
     sbox_hw25_bitslice64_withtemp(x15,x16,x17,x18,x19, &x15, &x16, &x17, &x18, &x19); \
 } while (0)
 
+/**
+ * @brief Apply the selected interval of XRH-1 permutation rounds in place.
+ * @param[in] R0 First round index, inclusive.
+ * @param[in] R1 End round index, exclusive.
+ * @param[in,out] buf State of 20 consecutive 64-bit words.
+ * @note The absolute round index selects both the constant and the X/Y/Z
+ *       phase. The state is loaded into local words and written back once.
+ */
 static void XRH1280(int R0, int R1, uint64_t *restrict buf)
 {
     /* Load state into locals once */
@@ -242,6 +311,15 @@ static void XRH1280(int R0, int R1, uint64_t *restrict buf)
     buf[15]=x15; buf[16]=x16; buf[17]=x17; buf[18]=x18; buf[19]=x19;
 }
 
+/**
+ * @brief Apply G, capacity feed-forward and H to one absorbed block.
+ * @param[in,out] state The 20-word state after the block has been XORed in.
+ * @param[in] rate_words Number of rate words before the capacity region.
+ * @param[in] g_rounds Number of rounds beginning at index 0, from 1 to 9.
+ * @param[in] h_rounds Number of rounds beginning at index 9, from 1 to 9.
+ * @note Only the capacity words from the local snapshot are XORed back
+ *       between G and H.
+ */
 static void absorb_permute(uint64_t state[STATE_LANES], unsigned rate_words,
                            unsigned g_rounds, unsigned h_rounds)
 {
@@ -253,6 +331,28 @@ static void absorb_permute(uint64_t state[STATE_LANES], unsigned rate_words,
     XRH1280(9, 9 + h_rounds, state);
 }
 
+/**
+ * @brief Absorb a padded message and squeeze a fixed-length XRH-1 digest.
+ *
+ * @code{.c}
+ * const unsigned char msg[] = {0x61, 0x62, 0x63};
+ * unsigned char digest[64];
+ * int rc = CryptHash(512, msg, 24, digest, 9, 9, 18);
+ * @endcode
+ *
+ * @param[in] digest_bits Digest size in bits, 512, 768 or 1024.
+ * @param[in] msg At least ceil(msg_bits / 8) readable bytes, or NULL for zero bits.
+ * @param[in] msg_bits Number of leading bits to hash, MSB first in each byte.
+ * @param[out] digest Caller storage for digest_bits / 8 raw bytes.
+ * @param[in] g_rounds G rounds from index 0, 1 to 9.
+ * @param[in] h_rounds H rounds from index 9, 1 to 9.
+ * @param[in] squeeze_rounds Rounds between output blocks, 1 to 18.
+ * @retval 0 Digest written.
+ * @retval -1 Invalid size, round settings or null pointer for a required
+ *            buffer. The output is unchanged.
+ * @note A 512-bit digest fits in the first block. Longer digests use
+ *       additional permutations and advance only the local digest pointer.
+ */
 int CryptHash(int digest_bits, const unsigned char *msg,
               unsigned long long msg_bits, unsigned char *digest, unsigned g_rounds,
               unsigned h_rounds, unsigned squeeze_rounds)
