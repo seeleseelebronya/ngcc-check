@@ -13,7 +13,22 @@ Use one hex pair per input byte and `''` for the empty message. An optional
 `msg_bits` selects that many leading bits, reading each byte from its most
 significant bit. Otherwise the entire input is hashed.
 
-The round counts control the three permutation segments independently. Absorption takes prefixes of constant ranges 0–8 and 9–17, and squeezing takes a prefix of 0–17. The standard counts are 9, 9, and 18.
+## Round parameters
+
+| CLI argument | C API argument | Legal values | Full-round value | First round index |
+| --- | --- | --- | --- | --- |
+| `g` | `g_rounds` | Integers 1–9 | `9` | `0` |
+| `h` | `h_rounds` | Integers 1–9 | `9` | `9` |
+| `squeeze` | `squeeze_rounds` | Integers 1–18 | `18` | `0` |
+
+The three counts are independently selectable for every digest length. In
+absorption, `g` executes before the capacity feed-forward and `h` executes
+after it. The `h` round indices always start at `9`, even when `g` is reduced.
+The `squeeze` count applies to each permutation between output blocks. XRH-1-512
+fits its digest in the first output block, so its digest is independent of the
+`squeeze` count. The argument still needs to be in range.
+
+## Full-round KATs
 
 Run `make kat-short` for the standard short and medium KAT suites at every
 fixed digest length. Run `make kat` to include the 1 GiB message and

@@ -13,7 +13,14 @@ Use one hex pair per input byte and `''` for the empty message. An optional
 `msg_bits` selects that many leading bits, reading each byte from its most
 significant bit. Otherwise the entire input is hashed.
 
-The round counts control all Octarx calls in compression and finalization, and the key schedule. The standard count is 64.
+## Round parameters
+
+`rounds` accepts any integer from `1` through `64` for each digest length.
+Set it to `64` for full rounds. The same count applies to the Octarx key
+schedule and encryption in both message compression and finalization. A
+reduced setting uses the first `rounds` rounds, starting at index `0`.
+
+## Full-round KATs
 
 Run `make kat-short` for the standard short and medium KAT suites at every
 fixed digest length. Run `make kat` to include the 1 GiB message and
