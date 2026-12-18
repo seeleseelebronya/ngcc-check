@@ -33,6 +33,18 @@ make
 make test
 ```
 
+Round counts are integers and all ranges below are inclusive. Each count is
+validated independently, with a minimum of `1`.
+
+| Algorithm and variant | Legal round arguments in CLI order | Full-round arguments |
+| --- | --- | --- |
+| Cuishen, all digest lengths | `rounds` 1–64 | `64` |
+| Iphe, all digest lengths | `r` 1–5, `i` 1–5 | `5 5` |
+| MegaScon-384 and MegaScon-512 | `rounds` 1–15 | `15` |
+| MegaScon-768 and MegaScon-1024 | `rounds` 1–16 | `16` |
+| MegaScon-384-XOF and MegaScon-512-XOF (C API) | `rounds` 1–15 | `15` |
+| XRH-1, all digest lengths | `g` 1–9, `h` 1–9, `squeeze` 1–18 | `9 9 18` |
+
 Run the digest tool from the directory for the corresponding algorithm.
 These examples all use the message `616263` (ASCII `abc`).
 

@@ -25,11 +25,6 @@ empty messages and messages whose lengths are not multiples of eight bits.
 ./iphe_digest <512|768|1024> <r> <i> <msg_hex> [msg_bits]
 ```
 
-- `r` is the number of outer rounds. `i` is the number of inner steps in each
-  round. Both accept values from 1 through 5. Each loop starts at index zero,
-  so reduced settings retain the first rounds and the first steps in each
-  retained round. The selected bounds apply to message and padding blocks.
-  IV derivation always uses five outer rounds of five inner steps.
 - `msg_hex` contains two hexadecimal digits per byte. Use `''` for the empty
   message. The optional `msg_bits` selects a prefix of the supplied bits.
   Omitting it uses all supplied bytes.
@@ -48,6 +43,19 @@ implementation reverses each input byte's bits when packing 64-bit words in
 little-endian byte order. Output words are serialized little-endian with their
 bits left as-is within each byte. The CLI prints the resulting bytes in order,
 so its full-round digest can be compared directly with a KAT's `Dst` field.
+
+## Round parameters
+
+| CLI argument | C API argument | Legal values | Full-round value |
+| --- | --- | --- | --- |
+| `r` | `rounds` | Integers 1–5 | `5` |
+| `i` | `steps_per_round` | Integers 1–5 | `5` |
+
+`r` counts outer rounds and `i` counts inner steps in each outer round. Both
+loops start at index `0`, and all 25 pairs of counts are accepted for every
+digest length. Each permutation used to absorb a message or padding block
+executes `r × i` inner steps. For example, `1 3` runs one outer round with its
+first three inner steps. IV derivation always uses `5 5`.
 
 ## Generate full-round KAT files
 
