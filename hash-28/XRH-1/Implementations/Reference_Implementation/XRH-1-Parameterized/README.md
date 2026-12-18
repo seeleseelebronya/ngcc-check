@@ -28,6 +28,21 @@ The `squeeze` count applies to each permutation between output blocks. XRH-1-512
 fits its digest in the first output block, so its digest is independent of the
 `squeeze` count. The argument still needs to be in range.
 
+## Inspect a raw XRH-p state
+
+Use Python 3 and a C99 compiler on Linux to apply rounds directly to a 160-byte
+state. The script runs round indices `0` through `rounds - 1` and prints the full
+160-byte result in hexadecimal, with each state word serialized little-endian.
+
+```sh
+python3 xrh_permute.py 3 "$STATE_HEX"
+python3 xrh_permute.py --message-87 4 "$MSG_HEX"
+```
+
+`--message-87` takes an 87-byte message and constructs the initial state by
+appending `0x81` and 72 zero bytes. The script compiles a temporary wrapper
+around `XRH1280` and accepts `--cc` to select the compiler.
+
 ## Full-round KATs
 
 Run `make kat-short` for the standard short and medium KAT suites at every
