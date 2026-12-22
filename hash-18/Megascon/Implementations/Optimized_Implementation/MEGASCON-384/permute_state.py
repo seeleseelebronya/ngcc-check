@@ -11,39 +11,6 @@ import tempfile
 
 STATE_LAYOUT = struct.Struct("<32Q")
 
-WRAPPER = """\
-#include "CryptHash_AlgorithmInstance_fast.cpp"
-
-void megascon_permute(unsigned int rounds, State2048 &s)
-{
-    permute2048_scalar(s, rounds);
-}
-"""
-
-SSSE3_WRAPPER = """\
-#include "CryptHash_AlgorithmInstance_fast.cpp"
-
-void megascon_permute(unsigned int rounds, State2048 &s)
-{
-    permute2048_sse(s, rounds);
-}
-"""
-
-AVX2_WRAPPER = """\
-#include "CryptHash_AlgorithmInstance_fast.cpp"
-
-void megascon_permute(unsigned int rounds, State2048 &s)
-{
-    permute2048_avx2(s, rounds);
-}
-"""
-
-WRAPPERS = {
-    "SCALAR": WRAPPER,
-    "SSSE3": SSSE3_WRAPPER,
-    "AVX2": AVX2_WRAPPER,
-}
-
 class State2048(ctypes.Structure):
     _fields_ = [
         ("w", (ctypes.c_uint64 * 4) * 8)
@@ -55,14 +22,13 @@ def permute(
     state_bytes: bytes, rounds: int, compiler: str, instruction_set: str
 ) -> bytes:
     instruction_set_arg = "-m" + instruction_set
-    wrapper_source = WRAPPERS[instruction_set.upper()]
 
     source_dir = Path(__file__).resolve().parent
     state = ctypes.create_string_buffer(state_bytes, len(state_bytes))
+    state_ptr = ctypes.cast(state, ctypes.POINTER(ctypes.c_uint8))
 
     with tempfile.TemporaryDirectory(prefix="megascon-permute-") as work:
-        wrapper = Path(work) / "wrapper.cpp"
-        wrapper.write_text(wrapper_source, encoding="utf-8")
+        wrapper = "wrapper.cpp"
         library = Path(work) / "megascon_permute.so"
         subprocess.run(
             [
@@ -78,7 +44,7 @@ def permute(
             ctypes.POINTER(ctypes.c_uint8)
         ]
         megascon_permute.restype = None
-        megascon_permute(rounds, state)
+        megascon_permute(rounds, state_ptr)
     return state.raw
 
 
